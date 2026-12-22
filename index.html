@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#1f55c4">
+<title>PDF जोड़ो</title>
+<meta name="claude:search" content="A Hindi PDF merger. Upload several PDF files, arrange them as chapters in order, see each one’s page range, and save them as a single PDF. A white upload box on a light page.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@900&display=swap">
+<style>
+:root{--bg:#e9eef5;--card:#fff;--ink:#17243a;--mute:#56657d;--line:#c5d0e0;--accent:#1f55c4;--on:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10151f;--card:#1a2231;--ink:#eaf0fa;--mute:#a4b2c9;--line:#36445c;--accent:#8db0ff;--on:#0d1730;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10151f;--card:#1a2231;--ink:#eaf0fa;--mute:#a4b2c9;--line:#36445c;--accent:#8db0ff;--on:#0d1730;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,"Noto Sans Devanagari",sans-serif}
+main{max-width:34rem;margin:auto;padding:1.25rem}
+h1{margin:0 0 1rem;font-size:1.7rem}
+.drop{display:block;background:var(--card);border:2px dashed var(--accent);border-radius:14px;padding:2rem 1rem;text-align:center;cursor:pointer}
+.drop:focus-within{outline:3px solid var(--accent)}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+ol{list-style:none;padding:0;margin:1rem 0}
+li{display:flex;gap:.5rem;align-items:center;background:var(--card);border-bottom:1px solid var(--line);padding:.6rem .7rem}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}
+small{display:block;color:var(--mute)}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;min-width:2.5rem;min-height:2.5rem}
+button:disabled{opacity:.4}
+label:not(.drop){display:block;margin:.7rem 0}
+select,label:not(.drop) input{display:block;width:100%;font:inherit;padding:.5rem;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px}
+textarea{display:block;width:100%;font:inherit;background:var(--card);color:var(--ink)}
+#wrap{width:100%}
+.main{margin-bottom:.5rem}
+canvas{display:block;max-width:100%;width:60%;margin:1rem auto;border:1px solid var(--line)}
+h2{margin-top:2rem}
+.main{width:100%;background:var(--accent);color:var(--on);border:0;padding:.8rem;font-weight:700}
+</style>
+</head>
+<body>
+<main>
+<h1>PDF जोड़ो</h1>
+<label class="drop"><strong>＋ PDF अपलोड करें</strong><small>एक या कई फ़ाइलें चुनें। हर नई फ़ाइल नीचे जुड़ेगी।</small><input id="pick" type="file" accept="application/pdf,.pdf" multiple></label>
+<ol id="list"></ol>
+<p id="msg" role="status"></p>
+<label>KDP पेज साइज़ (इंच)<select id="size"></select></label>
+<button id="save" class="main" disabled>एक PDF बनाकर सेव करें</button>
+<small>Drive में रखने के लिए: सेव हुई फ़ाइल को “शेयर” या “Open with” से Google Drive में भेजें।</small>
+<h2>पहला पेज: इमेज और टेक्स्ट</h2>
+<label>इमेज अपलोड करें<input id="photo" type="file" accept="image/*"></label>
+<label>इमेज पर लिखने का टेक्स्ट<textarea id="title" rows="3"></textarea></label>
+<label>टेक्स्ट की जगह<select id="place"><option value=".15">ऊपर</option><option value=".5">बीच में</option><option value=".85">नीचे</option></select></label>
+<canvas id="cv" hidden></canvas>
+<button id="ai" class="main" hidden>SEO ऑप्टिमाइज़</button>
+<p id="seo" style="white-space:pre-line"></p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let files=[],busy=false,queue=Promise.resolve();
+function draw(){
+  $('list').textContent='';
+  let page=img?2:1;
+  files.forEach((f,i)=>{
+    const li=document.createElement('li'),d=document.createElement('div'),s=document.createElement('small');
+    const end=page+f.doc.getPageCount()-1;
+    d.textContent='अध्याय '+(i+1)+': '+f.name;
+    s.textContent='पेज '+page+' से '+end;
+    page=end+1;
+    d.append(s);li.append(d);
+    [['↑','ऊपर करें',-1],['↓','नीचे करें',1],['✕','हटाएँ',0]].forEach(([t,label,m])=>{
+      const b=document.createElement('button');
+      b.textContent=t;b.setAttribute('aria-label',label);
+      b.disabled=busy||(m&&!files[i+m]);
+      b.onclick=()=>{if(m)[files[i],files[i+m]]=[files[i+m],files[i]];else files.splice(i,1);draw()};
+      li.append(b);
+    });
+    $('list').append(li);
+  });
+  $('save').disabled=busy||!files.length;
+}
+[[6,9],[5,8],[5.25,8],[5.5,8.5],[6.14,9.21],[6.69,9.61],[7,10],[7.44,9.69],[7.5,9.25],[8,10],[8.25,6],[8.25,8.25],[8.5,8.5],[8.5,11],[8.27,11.69]].forEach(([w,h])=>$('size').add(new Option(w+' × '+h,w+','+h)));
+$('size').add(new Option('असली साइज़ (बिना बदलाव)',''));
+const inches=()=>($('size').value||'6,9').split(',').map(Number);
+async function resized(out,src,W,H){
+  const page=out.addPage([W,H]);
+  if(!src.node.Contents())return;
+  const c=src.getCropBox(),a=(src.getRotation().angle%360+360)%360,side=a%180!==0;
+  const vw=side?c.height:c.width,vh=side?c.width:c.height,s=Math.min(W/vw,H/vh);
+  const dw=vw*s,dh=vh*s,x=(W-dw)/2,y=(H-dh)/2;
+  const e=await out.embedPage(src,{left:c.x,bottom:c.y,right:c.x+c.width,top:c.y+c.height});
+  page.drawPage(e,{x:x+(a===180||a===270?dw:0),y:y+(a===90||a===180?dh:0),xScale:s,yScale:s,rotate:PDFLib.degrees(-a)});
+}
+let img=null;
+function paint(){
+  const cv=$('cv');cv.hidden=!img;if(!img)return;
+  const [w,h]=inches(),W=cv.width=Math.round(w*300),H=cv.height=Math.round(h*300),g=cv.getContext('2d');
+  g.fillStyle='#fff';g.fillRect(0,0,W,H);
+  const k=Math.min(W/img.width,H/img.height),big=Math.max(W/img.width,H/img.height);
+  g.filter='brightness(.6)';g.drawImage(img,(W-img.width*big)/2,(H-img.height*big)/2,img.width*big,img.height*big);
+  g.filter='none';g.drawImage(img,(W-img.width*k)/2,(H-img.height*k)/2,img.width*k,img.height*k);
+  const str=$('title').value.trim();if(!str)return;
+  let size=W*.09,lines;
+  for(;;size*=.9){
+    g.font='bold '+size+'px "Noto Sans Devanagari",sans-serif';lines=[];
+    for(const para of str.split('\n')){
+      let line='';
+      for(const word of para.split(/\s+/)){const t=(line+' '+word).trim();if(line&&g.measureText(t).width>W*.86){lines.push(line);line=word}else line=t}
+      lines.push(line);
+    }
+    if(lines.length*size*1.4<=H*.6||size<20)break;
+  }
+  const lh=size*1.4,tall=lines.length*lh,top=Math.max(0,Math.min(H-tall,H*$('place').value-tall/2));
+  g.fillStyle='rgba(0,0,0,.55)';g.fillRect(0,top,W,tall);
+  g.fillStyle='#fff';g.textAlign='center';g.textBaseline='middle';
+  lines.forEach((l,i)=>g.fillText(l,W/2,top+lh*(i+.5),W*.9));
+}
+$('title').oninput=$('place').onchange=$('size').onchange=paint;
+$('photo').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{img=await createImageBitmap(f);$('msg').textContent='';paint();draw()}
+  catch{$('msg').textContent='यह इमेज नहीं खुली। JPG या PNG चुनें।'}
+};
+async function give(doc,filename){
+  const data=new Blob([await doc.save()],{type:'application/pdf'});
+  const api=await downloads;
+  if(api)await api.save({filename,data});
+  else{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;a.click()}
+}
+let seo=null;
+(window.claude?.use?window.claude.use('sample'):Promise.resolve(null)).then(api=>{
+  if(!api)return;$('ai').hidden=false;
+  $('ai').onclick=async()=>{
+    const info=[$('title').value,...files.map(f=>f.name)].join(', ').trim();
+    if(!info){$('seo').textContent='पहले PDF डालें या टेक्स्ट लिखें।';return}
+    $('ai').disabled=true;$('seo').textContent='SEO तैयार हो रहा है…';
+    try{
+      seo=await api.json('Book cover text and chapter names: '+info+'. Reply only JSON, in the same language: {"title":"SEO title","description":"under 90 words, no invented claims","keywords":[7 search phrases]}');
+      $('seo').textContent='टाइटल: '+seo.title+'\nविवरण: '+seo.description+'\nकीवर्ड: '+[].concat(seo.keywords).join(', ');
+    }catch{$('seo').textContent='SEO अभी नहीं बन पाया। थोड़ी देर बाद दोबारा दबाएँ।'}
+    $('ai').disabled=false;
+  };
+});
+$('pick').onchange=e=>{
+  const chosen=[...e.target.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+  e.target.value='';
+  queue=queue.then(async()=>{
+    busy=true;draw();
+    const bad=[];let dup=0;
+    for(const file of chosen){
+      const key=file.name+file.size;
+      if(files.some(f=>f.key===key)){dup++;continue}
+      $('msg').textContent='पढ़ रहे हैं: '+file.name;
+      try{
+        const doc=await PDFLib.PDFDocument.load(await file.arrayBuffer());
+        files.push({key,name:file.name.replace(/\.pdf$/i,''),doc});draw();
+      }catch{bad.push(file.name)}
+    }
+    $('msg').textContent=(dup?dup+' दोहराई गई फ़ाइल छोड़ दी। ':'')+(bad.length?'ये फ़ाइलें नहीं खुलीं (पासवर्ड लगा हो सकता है या खराब हैं): '+bad.join(', '):'');
+    busy=false;draw();
+  });
+};
+if(!window.PDFLib)$('msg').textContent='ऐप पूरा लोड नहीं हुआ। इंटरनेट चालू करके दोबारा खोलें।';
+window.onbeforeunload=()=>files.length?true:undefined;
+if('serviceWorker' in navigator&&location.hostname.endsWith('github.io'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+const downloads=window.claude?.use?window.claude.use('downloads'):Promise.resolve(null);
+$('save').onclick=async()=>{
+  busy=true;draw();$('msg').textContent='PDF बन रही है…';
+  try{
+    const out=await PDFLib.PDFDocument.create();
+    if(img){
+      paint();const [w,h]=inches();
+      const pic=await out.embedJpg($('cv').toDataURL('image/jpeg',.92));
+      out.addPage([w*72,h*72]).drawImage(pic,{x:0,y:0,width:w*72,height:h*72});
+    }
+    if(seo){out.setTitle(String(seo.title));out.setSubject(String(seo.description));out.setKeywords([].concat(seo.keywords).map(String))}
+    const size=$('size').value;
+    for(const f of files){
+      if(size){const [w,h]=inches();for(const [i,p] of f.doc.getPages().entries()){
+        const before=out.getPageCount();
+        try{await resized(out,p,w*72,h*72)}
+        catch{while(out.getPageCount()>before)out.removePage(before);const [c]=await out.copyPages(f.doc,[i]);out.addPage(c)}
+      }}
+      else (await out.copyPages(f.doc,f.doc.getPageIndices())).forEach(p=>out.addPage(p));
+    }
+    await give(out,'jodi-hui.pdf');
+    $('msg').textContent='PDF तैयार है।';
+  }catch{$('msg').textContent='सेव नहीं हुई। दोबारा बटन दबाएँ, या कम फ़ाइलों से कोशिश करें।'}
+  busy=false;draw();
+};
+</script>
+</body>
+</html>
